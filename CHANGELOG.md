@@ -7,6 +7,20 @@ All notable changes to Engram are documented here. Format follows
 ## [Unreleased]
 
 ### Added
+- **`hooks/recall-suggest.py`** — a UserPromptSubmit hook that suggests `recall`
+  when a prompt asks about past work (five retrospective families, clause-anchored
+  and line-anchored, code/fence/quote content stripped first). Suggests only:
+  exit code is always 0. Silent in a pinned client/personal session, never emits
+  `--party`/`--all-parties` (asserted against the AST), logs counts + a family
+  name and never prompt text, rate-limited to 3 nudges per session 10 minutes
+  apart, `ENGRAM_RECALL_SUGGEST=0` disables it. WHY: 0 searches in the three
+  weeks to 2026-09-19 and 3 in the week after the teach-line was sharpened, so
+  the teach-line moved from prose into a hook that fires at the decision point.
+  See `docs/RECALL-SUGGEST.md`.
+- **`doctor.py suggest_health()`** — the hook's reader, so the new metric is not
+  an alarm nobody looks at: whether the hook is registered, fires per 7 days,
+  matched-then-suppressed count, and the conversion rate (fires followed by a
+  real search inside 15 minutes) that decides whether the nudge earns its context.
 - **Hybrid `recall`** (retrieval review 2026-09-19, patterns from NornicDB):
   optional LOCAL meaning search (`scripts/recall_vec.py`, bge-small ONNX,
   pinned + sha256-verified by `scripts/install_recall_vectors.sh`) fused with

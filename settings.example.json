@@ -15,6 +15,17 @@
         ]
       }
     ],
+    "//UserPromptSubmit": "Optional: nudge `recall` when a prompt asks about past work (have we / did we / where is / what did we decide). Suggests only, never blocks. See docs/RECALL-SUGGEST.md.",
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 /Users/you/engram/hooks/recall-suggest.py"
+          }
+        ]
+      }
+    ],
     "//PreToolUse": "Optional: the deterministic rules-as-hooks guard. Edit hooks/guard.py's BLOCKED list first, then uncomment by renaming this key to 'PreToolUse'.",
     "PreToolUse-disabled-rename-to-enable": [
       {

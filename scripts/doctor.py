@@ -95,6 +95,108 @@ def recall_health(vault=None, now=None):
     return out
 
 
+def suggest_health(vault=None, now=None, settings=None):
+    """[(label, ok, detail, fix)] for the recall-suggest UserPromptSubmit hook.
+
+    An alarm ships with its reader: recall-suggest.jsonl would otherwise be a
+    metric nothing looks at. This reports whether the nudge is WIRED, how often
+    it fired, and — the number that decides if the nudge earns its context — how
+    many fires were followed by an actual search inside CONVERT_WINDOW.
+    """
+    import time
+    vault = vault or VAULT
+    now = now or time.time()
+    settings = settings or SETTINGS
+    CONVERT_WINDOW = 15 * 60          # a nudge honoured later than this is noise
+    out = []
+
+    wired = False
+    if os.path.isfile(settings):
+        try:
+            with open(settings, encoding="utf-8") as f:
+                data = json.load(f)
+            wired = any("recall-suggest.py" in c.get("command", "")
+                        for grp in data.get("hooks", {}).get("UserPromptSubmit", [])
+                        for c in grp.get("hooks", []))
+        except (json.JSONDecodeError, OSError):
+            wired = False
+    if not wired:
+        return [("recall nudge hook", "warn", "built but NOT registered",
+                 "add hooks/recall-suggest.py as a UserPromptSubmit hook "
+                 "(see docs/recall-suggest.md)")]
+
+    # The nudge's client/personal suppression is only active when a pin dir is
+    # configured. An unset var would otherwise be a SILENT loss of suppression,
+    # so it is reported rather than assumed.
+    if not os.environ.get("ENGRAM_PIN_DIR"):
+        out.append(("recall nudge domain suppression", "warn",
+                    "inactive — ENGRAM_PIN_DIR is unset, so the nudge can fire "
+                    "in a client/personal session",
+                    "set ENGRAM_PIN_DIR to the session-pin directory in the "
+                    "settings env block (see docs/RECALL-SUGGEST.md)"))
+
+    slog = os.path.join(vault, "machine", "metrics", "recall-suggest.jsonl")
+    ulog = os.path.join(vault, "machine", "metrics", "recall-usage.jsonl")
+    if not os.path.isfile(slog):
+        return out + [("recall nudge hook", "warn",
+                       "registered, no fires logged yet",
+                       "none needed yet; re-check after a few sessions")]
+
+    cutoff = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(now - 7 * 86400))
+
+    def _stamps(path, keep=lambda r: True):
+        rows = []
+        try:
+            with open(path, encoding="utf-8") as f:
+                for line in f:
+                    try:
+                        r = json.loads(line)
+                    except ValueError:
+                        continue
+                    ts = r.get("ts", "")
+                    if ts >= cutoff and keep(r):
+                        rows.append(ts)
+        except OSError:
+            return []
+        return sorted(rows)
+
+    fires = _stamps(slog, lambda r: r.get("fired"))
+    suppressed = _stamps(slog, lambda r: not r.get("fired"))
+    searches = _stamps(ulog)
+
+    def _epoch(ts):
+        try:
+            return time.mktime(time.strptime(ts, "%Y-%m-%dT%H:%M:%S"))
+        except ValueError:
+            return None
+
+    se = [e for e in (_epoch(t) for t in searches) if e is not None]
+    converted = 0
+    for f_ts in fires:
+        fe = _epoch(f_ts)
+        if fe is None:
+            continue
+        converted += any(fe <= e <= fe + CONVERT_WINDOW for e in se)
+
+    if not fires:
+        out.append(("recall nudge fired", "warn",
+                    f"0 fires in 7 days ({len(suppressed)} matched-then-suppressed)",
+                    "either no retrospective prompts came in, or the matcher is "
+                    "too narrow — check the suppression reasons in "
+                    "machine/metrics/recall-suggest.jsonl"))
+        return out
+
+    rate = converted / len(fires)
+    out.append(("recall nudge fired", True,
+                f"{len(fires)} time(s) in 7 days "
+                f"({len(suppressed)} matched-then-suppressed)", ""))
+    out.append(("recall nudge honoured", True if rate >= 0.5 else "warn",
+                f"{converted}/{len(fires)} fires led to a search within 15 min",
+                "the nudge is being ignored: either it fires on the wrong "
+                "prompts or its wording needs to be more direct"))
+    return out
+
+
 def main():
     print(f"Engram doctor — vault: {tilde(VAULT)}\n")
     passed = True
@@ -165,6 +267,9 @@ def main():
               "optional — set ENGRAM_MEMORY to your memory/ dir to enable Layer-1 checks")
 
     for label, ok, detail, fix in recall_health():
+        check(label, ok, detail, fix)
+
+    for label, ok, detail, fix in suggest_health():
         check(label, ok, detail, fix)       # advisory: never fails the doctor
 
     print()

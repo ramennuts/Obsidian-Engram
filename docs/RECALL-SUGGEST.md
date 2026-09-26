@@ -40,9 +40,16 @@ from prose to a hook that fires **at the decision point**. This is the
    rate stays visible.
 3. **Never suggests `--party` or `--all-parties`** in any branch — asserted
    against the AST, so the docstring explaining the rule cannot satisfy it.
-4. **Fails open.** Malformed stdin, a bare JSON scalar, a non-string prompt, an
-   unwritable metric dir, a corrupt state file: all exit 0, and the nudge still
-   goes out where it can.
+4. **Never exits 2** — the only code that blocks a prompt. Malformed stdin, a
+   bare JSON scalar, a non-string prompt, an unwritable metric dir, a corrupt
+   state file, a garbage value in either tuning knob: all exit 0 and the nudge
+   still goes out where it can. A non-zero exit remains possible for causes
+   outside `main()` (a closed stdout pipe measures 120); that is non-blocking but
+   loses the nudge. An earlier version of this doc claimed "exit code is always
+   0", which was falsifiable.
+5. **The metric row is written even when suppressed**, to the global vault log.
+   It is content-free — a family name, a boolean and a reason code — which is why
+   the board ruled this a wording matter rather than a leak.
 
 ## Wiring
 
@@ -67,8 +74,16 @@ letting it pass as configured.
 `python3 scripts/doctor.py` reports three lines once wired:
 
 - `recall nudge hook` — registered or not.
-- `recall nudge domain suppression` — warns when `ENGRAM_PIN_DIR` is unset, so
-  an inactive suppression is never silent.
+- `recall nudge domain suppression` — active / inactive / misconfigured, naming
+  the resolved path and **which source it came from**. It reads the settings `env`
+  block (the environment the hook actually runs in), falling back to the doctor's
+  own shell and saying so, because a var exported in a shell is not necessarily
+  in a GUI-launched hook's environment. It also verifies the path is a readable
+  **directory**: an earlier version only checked the variable was non-empty, so a
+  typo reported green while suppression was entirely off.
+- `recall nudge turn-0 exposure` — how many fires had no session pin yet (see
+  invariant 2). This is the number that decides whether the deferred `cwd`-based
+  domain signal is worth building.
 - `recall nudge fired` — fires in 7 days, plus matched-then-suppressed count.
 - `recall nudge honoured` — **the number that decides whether the nudge earns its
   context**: fires followed by an actual search within 15 minutes. Under 50% means
@@ -82,7 +97,7 @@ letting it pass as configured.
 | `ENGRAM_RECALL_SUGGEST=0` | unset | disables the hook entirely |
 | `ENGRAM_RECALL_SUGGEST_MAX` | 3 | max nudges per session |
 | `ENGRAM_RECALL_SUGGEST_GAP` | 600 | min seconds between nudges |
-| `ENGRAM_PIN_DIR` | unset | session-pin dir; unset disables domain suppression |
+| `ENGRAM_PIN_DIR` | unset | session-pin dir. Unset = no domain concept (fires everywhere). Set but not a readable directory = the hook refuses to fire at all. |
 | `ENGRAM_SUGGEST_STATE_DIR` | `<vault>/.recall/suggest-state` | rate-limit bookkeeping |
 
 ## Known limits, stated plainly
@@ -95,5 +110,15 @@ letting it pass as configured.
 - **Accepted false negatives are listed** in `ACCEPTED_FALSE_NEGATIVES`
   (e.g. "write a note about what we decided on pricing"). They are recorded so
   the gap is visible rather than discovered later.
-- **The ``` strip is redundant** with the inline-backtick strip; kept as
-  defense-in-depth and documented as such rather than left looking load-bearing.
+- **Three of 32 mutations survive, all redundancies**, each documented at the top
+  of the test module: the ``` strip (redundant with the inline-backtick strip),
+  `continue` vs `return None` in the location branch (subsumed by family order),
+  and one belt-and-braces check in the env parser. An earlier version of this
+  file claimed "18/19 mutations killed" — that count was wrong, because the
+  harness only tested the mutations its author thought to write. The board's
+  audit found 7 survivors it never covered; those are now in the harness.
+- **Reviewed by a 5-agent board on 2026-09-26** (two lens-decorrelated reviewers,
+  an auditor each, an exec chair). Verdict FIX-THEN-SHIP on 7 gates, all applied.
+  The chair's binding sequence: fix the reader, wire, then judge the hook on one
+  week of real conversion data against the 3-searches-per-week baseline, on
+  alternating on/off weeks, with the kill criterion written down first.

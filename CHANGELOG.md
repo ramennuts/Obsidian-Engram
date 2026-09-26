@@ -16,7 +16,14 @@ All notable changes to Engram are documented here. Format follows
   apart, `ENGRAM_RECALL_SUGGEST=0` disables it. WHY: 0 searches in the three
   weeks to 2026-09-19 and 3 in the week after the teach-line was sharpened, so
   the teach-line moved from prose into a hook that fires at the decision point.
-  See `docs/RECALL-SUGGEST.md`.
+  Reviewed by a 5-agent board 2026-09-26: FIX-THEN-SHIP on 7 gates, all applied
+  before merge. KNOWN, DOCUMENTED FAIL-OPEN: the session pin is written by a
+  PreToolUse hook on first domain touch, so on the FIRST prompt of a pinned
+  client/personal session no pin exists and the nudge fires. That exposure is
+  COUNTED (`no-pin-yet` on the fired row) and reported by `doctor.py`, rather
+  than claimed away; it is backstopped by file-guard's cross-domain block and by
+  `recall`'s untagged-only filter for unscoped searches. A pin that is present
+  but unreadable REFUSES (fails closed). See `docs/RECALL-SUGGEST.md`.
 - **`doctor.py suggest_health()`** — the hook's reader, so the new metric is not
   an alarm nobody looks at: whether the hook is registered, fires per 7 days,
   matched-then-suppressed count, and the conversion rate (fires followed by a

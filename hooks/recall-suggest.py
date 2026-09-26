@@ -11,20 +11,37 @@ point, so the rule becomes a hook that fires AT the decision point.
 This hook SUGGESTS. It never blocks and never runs a search itself:
   - stdout on exit 0 is added to the session's context (a nudge the model may
     ignore when it already has the answer in hand).
-  - exit code is ALWAYS 0. A hook that wedges a prompt is worse than a missed
+  - it NEVER EXITS 2, the only code that blocks a prompt. It normally exits 0;
+    an exit can be non-zero for causes outside main() (a closed stdout pipe was
+    measured at 120), which is non-blocking but does lose that nudge. The
+    earlier claim "exit code is ALWAYS 0" was falsifiable and is corrected here
+    (board gates G3/G6). A hook that wedges a prompt is worse than a missed
     search.
 
 Privacy / isolation invariants (each has a test that fails when broken):
-  1. PROMPT TEXT IS NEVER WRITTEN ANYWHERE. The metric log records counts and a
-     low-cardinality pattern-family name only — the same discipline as
+  1. PROMPT TEXT IS NEVER WRITTEN ANYWHERE. The metric log records counts, a
+     low-cardinality pattern-family name and a reason code only. That row is
+     written to the GLOBAL vault metric log even for a suppressed pinned
+     session; it is content-free (no party is identifiable from a family name
+     and a boolean), which is why the board ruled it a wording matter and not a
+     leak — the same discipline as
      recall's own usage log, which deliberately logs counts so that a query
      naming a client never lands in a metrics file.
-  2. SILENT IN A PINNED CLIENT/PERSONAL SESSION (when ENGRAM_PIN_DIR is
-     set). recall's party scoping is a
-     deliberate act; a hook that nudges a pinned session toward a search, or
-     names a party slug in injected context, is the cross-domain push that
-     client isolation forbids. Global/founder sessions are where adoption is
-     the problem, so the nudge lives only there.
+  2. SILENT IN A PINNED CLIENT/PERSONAL SESSION — with one KNOWN HOLE, stated
+     here because it is real and is NOT fixable by reading the pin more
+     carefully. The pin is written by a PreToolUse hook on first domain touch;
+     this hook runs on UserPromptSubmit, BEFORE any tool call in the turn. So on
+     the FIRST prompt of a client/personal session no pin exists yet,
+     resolve_domain() returns DOM_NO_PIN_YET, and the nudge FIRES into that
+     session even with ENGRAM_PIN_DIR configured perfectly. The board verdict of
+     2026-09-26 permits this fail-open only because it is (a) COUNTED on the
+     fired row as `no-pin-yet`, so its true size becomes measurable, and (b)
+     backstopped downstream: file-guard still blocks cross-domain tool calls,
+     and an unscoped `recall` is filtered to untagged documents, so another
+     party's notes cannot surface. Do not restate this as an unqualified
+     invariant. Once a pin exists the suppression is firm, and a pin that is
+     present but unreadable REFUSES (fails closed), matching file-guard's own
+     ruling that corrupt pin state means tampering.
   3. NEVER SUGGESTS --party OR --all-parties. Not in any branch.
 
 Tuning bias: a false positive costs ~60 tokens of context and at most one
@@ -60,8 +77,23 @@ _PIN_DIR = os.path.expanduser(_PIN_DIR) if _PIN_DIR else ""
 _STATE_DIR = os.path.expanduser(os.environ.get(
     "ENGRAM_SUGGEST_STATE_DIR", os.path.join(VAULT, ".recall", "suggest-state")))
 
-MAX_FIRES_PER_SESSION = int(os.environ.get("ENGRAM_RECALL_SUGGEST_MAX", "3"))
-MIN_GAP_SECONDS = int(os.environ.get("ENGRAM_RECALL_SUGGEST_GAP", "600"))
+def _int_env(name, default):
+    """Tuning knob from env, never fatal.
+
+    These run at MODULE scope, outside the try/except around main(), so a bare
+    int() here made a typo in the settings env block (or an empty string, which
+    is what an operator writes meaning "default") exit non-zero on every prompt
+    — hook dead, and the reader scoring it as a quiet week. Board gate G3.
+    """
+    try:
+        raw = os.environ.get(name, "")
+        return int(raw) if str(raw).strip() else default
+    except (TypeError, ValueError):
+        return default
+
+
+MAX_FIRES_PER_SESSION = _int_env("ENGRAM_RECALL_SUGGEST_MAX", 3)
+MIN_GAP_SECONDS = _int_env("ENGRAM_RECALL_SUGGEST_GAP", 600)
 
 # Retrospective question shapes, grouped into families. The family name is what
 # the metric logs, so it must stay low-cardinality and content-free.
@@ -69,26 +101,17 @@ MIN_GAP_SECONDS = int(os.environ.get("ENGRAM_RECALL_SUGGEST_GAP", "600"))
 # conjunction) so a trigger buried mid-sentence in unrelated prose is ignored.
 _ANCHOR = r"(?:^|[.?!;:,]\s*|\b(?:and|but|or|so|then|also)\s+)"
 FAMILIES = [
-    ("prior-action", [
-        r"have\s+(?:we|you|i)\b",
-        r"has\s+(?:anyone|anybody|it)\b",
-        r"did\s+(?:we|you|i)\s+(?:ever|already)\b",
-        r"did\s+(?:we|you|i)\b(?!\s+(?:want|need|say\s+to)\b)",
-        r"do\s+(?:we|you|i)\s+already\b",
-        r"are\s+we\s+already\b",
-        r"is\s+there\s+already\b",
-    ]),
+    # ORDER IS SEMANTIC: the first family to match supplies the label written to
+    # the metric log, so the most specific shapes come first. With prior-action
+    # ahead of prior-decision, every anchored "did we decide ..." was labelled
+    # prior-action and prior-decision's own bare pattern was unreachable dead
+    # code (board gate G7).
     ("prior-decision", [
         r"what\s+did\s+we\s+decide\b",
         r"what\s+was\s+(?:our|the)\s+decision\b",
         r"did\s+we\s+decide\b",
         r"what\s+did\s+we\s+settle\s+on\b",
         r"what(?:'s|\s+is)\s+our\s+(?:stance|position|policy)\b",
-    ]),
-    ("location", [
-        r"where\s+(?:is|are)\b",
-        r"where(?:'s|\s+did|\s+do)\b",
-        r"which\s+(?:file|note|doc|document)\b",
     ]),
     ("prior-state", [
         r"what\s+was\s+the\b",
@@ -100,6 +123,22 @@ FAMILIES = [
         r"last\s+time\b",
         r"previously\b",
         r"we(?:'ve|\s+have)\s+already\b",
+    ]),
+    ("prior-action", [
+        r"have\s+(?:we|you|i)\b",
+        r"has\s+(?:anyone|anybody|it)\b",
+        # NOTE: a separate r"did (we|you|i) (ever|already)" pattern used to sit
+        # here. It was strictly subsumed by the general form below — dead by
+        # construction — and the reachability test now forbids that shape.
+        r"did\s+(?:we|you|i)\b(?!\s+(?:want|need|say\s+to)\b)",
+        r"do\s+(?:we|you|i)\s+already\b",
+        r"are\s+we\s+already\b",
+        r"is\s+there\s+already\b",
+    ]),
+    ("location", [
+        r"where\s+(?:is|are)\b",
+        r"where(?:'s|\s+did|\s+do)\b",
+        r"which\s+(?:file|note|doc|document)\b",
     ]),
 ]
 # re.M so `^` anchors at each LINE start, not just the string start: a
@@ -149,24 +188,52 @@ def _strip_noncontent(text):
     return text
 
 
-def session_domain(session_id):
-    """('client', name) | ('personal',) | None — from the optional pin dir.
+# Domain-resolution outcomes (gate G1). The old code collapsed all of these to
+# None, so "no domain concept", "not pinned yet" and "pin corrupt" were
+# indistinguishable and all three fired.
+DOM_UNCONFIGURED = "unconfigured"     # no pin dir -> deployment has no domains
+DOM_NO_PIN_YET = "no-pin-yet"         # configured, usable, no pin for this session
+DOM_UNUSABLE = "pin-dir-unusable"     # configured but missing / unreadable
+DOM_PIN_UNREADABLE = "pin-unreadable"  # pin exists but is not parseable//shaped
+DOM_PINNED = "pinned-domain"          # a real domain
 
-    None means "no pinned domain", which is also what an unconfigured
-    ENGRAM_PIN_DIR returns, so a deployment without the concept behaves as
-    unpinned rather than erroring.
+
+def resolve_domain(session_id):
+    """(state, domain_or_None). Never raises.
+
+    Refuses (state DOM_UNUSABLE / DOM_PIN_UNREADABLE) where it cannot trust what
+    it read, matching file-guard's own Tier-1 decision that corruption of pin
+    state means tampering and must fail CLOSED. Distinguishing DOM_NO_PIN_YET is
+    the point of gate G4: the pin is written by a PreToolUse hook on first domain
+    touch, so at TURN ZERO of a client session there is no pin at all and this
+    hook cannot know the domain. That exposure is real, is not fixable by reading
+    the pin harder, and is therefore COUNTED rather than claimed away.
     """
     if not _PIN_DIR:
-        return None
+        return DOM_UNCONFIGURED, None
+    try:
+        if not os.path.isdir(_PIN_DIR) or not os.access(_PIN_DIR, os.R_OK):
+            return DOM_UNUSABLE, None
+    except Exception:
+        return DOM_UNUSABLE, None
     try:
         safe = "".join(c for c in str(session_id) if c.isalnum() or c in "-_.")[:80]
-        if not safe:
-            return None
-        with open(os.path.join(_PIN_DIR, safe + ".json")) as f:
-            d = json.load(f).get("domain")
-        return tuple(d) if isinstance(d, list) and d else None
     except Exception:
-        return None
+        return DOM_PIN_UNREADABLE, None
+    if not safe:
+        # A session id we cannot map to a filename: we cannot prove it unpinned.
+        return DOM_PIN_UNREADABLE, None
+    path = os.path.join(_PIN_DIR, safe + ".json")
+    if not os.path.exists(path):
+        return DOM_NO_PIN_YET, None
+    try:
+        with open(path) as f:
+            d = json.load(f).get("domain")
+    except Exception:
+        return DOM_PIN_UNREADABLE, None
+    if isinstance(d, list) and d and all(isinstance(x, str) for x in d):
+        return DOM_PINNED, tuple(d)
+    return DOM_PIN_UNREADABLE, None
 
 
 def classify(prompt):
@@ -183,7 +250,10 @@ def classify(prompt):
     for name, pats in FAMILIES:
         if any(p.search(body) for p in pats):
             if name == "location" and SUPPRESS_CODEISH.search(body):
-                return None
+                continue      # skip THIS family, not the whole scan (gate G7):
+                              # `return None` here swallowed a later match, so
+                              # "last time we rotated it ... where is the config"
+                              # classified as nothing at all.
             return name
     return None
 
@@ -262,17 +332,21 @@ def main():
     family = classify(prompt)
     if not family:
         return                      # no-match prompts log nothing at all
-    # Invariant 2: a pinned client/personal session gets no nudge. Logged with
-    # the family so the suppression rate is visible, still content-free.
-    dom = session_domain(session)
-    if dom is not None:
-        log(family, False, "pinned-domain")
+    # Gate G1: suppress on a known domain, and REFUSE where the domain cannot be
+    # trusted. Every outcome is logged with its reason (content-free) so the
+    # reader can size each one instead of the docs asserting it away.
+    state, _dom = resolve_domain(session)
+    if state in (DOM_PINNED, DOM_UNUSABLE, DOM_PIN_UNREADABLE):
+        log(family, False, state)
         return
     ok, why = rate_limit_ok(session)
     if not ok:
         log(family, False, why)
         return
-    log(family, True)
+    # Gate G4: DOM_NO_PIN_YET is a FIRE, and it is the turn-0 exposure — a
+    # client session whose pin does not exist yet. Recorded on the fired row so
+    # `doctor.py` can report its true size after a week of real use.
+    log(family, True, state if state == DOM_NO_PIN_YET else None)
     sys.stdout.write(message() + "\n")
 
 

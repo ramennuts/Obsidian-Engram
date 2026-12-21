@@ -6,6 +6,8 @@ All notable changes to Engram are documented here. Format follows
 
 ## [Unreleased]
 
+## [2.2.0] — 2026-12-21
+
 ### Documentation
 - README, SECURITY and the hook docs now describe v2: `recall`, optional local
   embeddings, same-day session digests, the compactor, and which optional pieces use
@@ -117,6 +119,8 @@ All notable changes to Engram are documented here. Format follows
 
 ## [2.1.0] — 2026-08-24 "Engram v2 — circulation"
 
+_Never tagged on its own. It shipped as part of v2.2.0._
+
 Built from the 2026-08-23 memory-architecture deep dive (vault:
 `machine/memory-v2/00-MASTER-memory-v2.md`). The substrate stays; this release
 adds the missing circulation: sibling merge, staleness flags, capability
@@ -215,7 +219,8 @@ First public release.
 - **Installer** (`install.sh`), test suite (`tests/`, stdlib `unittest`), CI
   (tests on Python 3.9–3.13 + ruff + an end-to-end smoke test), and full docs.
 
-[Unreleased]: https://github.com/ramennuts/Obsidian-Engram/compare/v2.0.1...HEAD
+[Unreleased]: https://github.com/ramennuts/Obsidian-Engram/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/ramennuts/Obsidian-Engram/compare/v2.0.1...v2.2.0
 [2.0.1]: https://github.com/ramennuts/Obsidian-Engram/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/ramennuts/Obsidian-Engram/compare/v1.0.0...v2.0.0
 [1.0.0]: https://github.com/ramennuts/Obsidian-Engram/releases/tag/v1.0.0

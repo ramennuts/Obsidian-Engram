@@ -19,6 +19,18 @@ minute zero; the moment it matters is later, at the prompt. So the rule moved
 from prose to a hook that fires **at the decision point**. This is the
 "rules as hooks, not prose" principle applied to the teach-line itself.
 
+## Results so far (2026-09-28 to 2026-12-21)
+
+| | count |
+|---|---|
+| reminders fired | 23 |
+| followed by a search within 15 minutes | 2 |
+| all searches in that period | 4 |
+
+By the bar set below (under 50% honoured means fix it or remove it), **this hook is not
+working yet**. It is published as an experiment, not a recommendation. It comes from one
+person's setup, so your numbers may differ, and `doctor.py` will show you yours.
+
 ## What it does
 
 1. Classifies the prompt into one of five retrospective families:

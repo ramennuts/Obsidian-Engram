@@ -1,8 +1,18 @@
 # Security & privacy
 
-Engram has **no runtime dependencies** and makes **no network calls** — it only reads
-and writes markdown files in a vault path you control. There is no server, no
-telemetry, and nothing is sent anywhere.
+Engram's core has **no runtime dependencies** and makes **no network calls**. The hooks
+and `recall` read and write local files in paths you control. There is no server and no
+telemetry. (Your agent still sends whatever is in its context to its model provider, and
+that includes what the hooks inject.)
+
+Three optional pieces do use the network, and only when you run them:
+
+- **`scripts/install_recall_vectors.sh`** downloads Python packages and the embedding
+  model once. After that, embedding and search run on your machine.
+- **`scripts/compactor.py`** has a proposals pass that sends excerpts of your notes to
+  Claude through your own `claude` login. It is **on by default when you run the
+  compactor**. Turn it off with `--no-llm` or `COMPACTOR_NO_LLM=1`.
+- **`evals/run_evals.py`** runs headless Claude sessions to test recall.
 
 ## Your vault is yours — keep it private
 

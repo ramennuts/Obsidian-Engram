@@ -5,8 +5,8 @@
 [![CI](https://github.com/ramennuts/Obsidian-Engram/actions/workflows/ci.yml/badge.svg)](https://github.com/ramennuts/Obsidian-Engram/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
-![Dependencies: none](https://img.shields.io/badge/dependencies-none-success)
-![No network calls](https://img.shields.io/badge/network-none-success)
+![Core dependencies: none](https://img.shields.io/badge/core%20dependencies-none-success)
+![Network calls: none by default](https://img.shields.io/badge/network%20calls-none%20by%20default-success)
 
 An *engram* is the physical trace a single memory leaves in the brain. This repo is
 the same idea for a coding agent: a small, durable system that lets [Claude
@@ -14,9 +14,15 @@ Code](https://docs.claude.com/en/docs/claude-code) (or any agent that supports h
 and skills) **resume work across sessions with full context** — instead of waking up
 amnesiac every time.
 
-No database, no embeddings, no paid APIs, no network calls. Just markdown, a couple of
-hooks, two skills, and a few small scripts — organized into **two memory layers** with
-clear jobs (durable facts vs. live working state) and the tooling to keep both sharp.
+Markdown files are the memory. Around them are a few hooks, two skills, and some small
+scripts, organized into **two memory layers** with clear jobs (durable facts vs. live
+working state) and the tooling to keep both sharp. The core is plain Python with nothing
+to install and no server to run.
+
+**New in v2:** sessions running on the same day can see each other's handoffs, and
+`recall` searches everything you've written down. Search uses SQLite's built-in keyword
+index, with **optional embeddings that run on your own machine**. Both indexes are
+disposable caches you can delete and rebuild from the markdown.
 
 <p align="center">
   <img src="docs/demo.gif" alt="Terminal demo: the doctor reports every check green, the SessionStart hook prints a lean bootstrap of current state, and the archiver keeps finished items while leaving still-live ones in place." width="94%">
@@ -25,7 +31,7 @@ clear jobs (durable facts vs. live working state) and the tooling to keep both s
 > Built because I was tired of re-explaining my project to Claude Code every morning.
 > Engram is the setup that fixed it — and it's all plain files you can read and edit.
 
-**[Two layers](#two-layers-of-memory)** · **[Toolkit](#the-full-toolkit)** · **[Install](#install-5-minutes)** · **[Usage](#usage)** · **[Why not just…](#why-not-just)** · **[FAQ](#faq)** · **[Design notes](docs/design.md)**
+**[Two layers](#two-layers-of-memory)** · **[Search](#searching-past-work-recall)** · **[Toolkit](#the-full-toolkit)** · **[Install](#install-5-minutes)** · **[Usage](#usage)** · **[Why not just…](#why-not-just)** · **[FAQ](#faq)** · **[Design notes](docs/design.md)**
 
 ---
 
@@ -53,6 +59,9 @@ and automates the two moments that matter:
    command) into the vault — which the hook then auto-loads next time.
 3. **Stay lean — automatic.** A weekly script archives finished items out of the work
    queue so the injected context stays high-signal as the vault grows.
+4. **See the other sessions — automatic.** If several sessions wrote handoffs on the
+   same day, the hook injects a short digest of each one, so a new session knows what
+   the others were doing.
 
 ## Two layers of memory
 
@@ -81,15 +90,57 @@ fast-changing, injected lean at session start.
 The rule of thumb: *"still true and useful three months from now in an unrelated
 session?"* → durable. *"about what we're doing right now?"* → working.
 
+## Searching past work: `recall`
+
+The bootstrap covers what's happening now. `recall` is for everything older:
+
+```bash
+python3 scripts/recall.py "what did we decide about retries"
+```
+
+It searches the vault and the memory dir, shows how many of your search words each note
+matched, and tells you which words appear in no note at all. It works with no install.
+
+To also search by meaning, install the optional local model (needs
+[`uv`](https://docs.astral.sh/uv/); downloads `bge-small-en-v1.5` once, then runs offline):
+
+```bash
+scripts/install_recall_vectors.sh
+python3 scripts/recall.py --rebuild-vectors
+```
+
+Measured on 80 questions with known answers, over a real vault of about 760 notes:
+
+| Search | Right note in the top 5 |
+|--------|-------------------------|
+| Before (every word had to match) | 39% |
+| Any word can match, ranked | 69% |
+| Plus local embeddings | 79% |
+
+Method, breakdown, and caveats: [docs/RECALL-VECTORS.md](docs/RECALL-VECTORS.md). Several
+of the ideas came from reading [NornicDB](https://github.com/orneryd/NornicDB).
+
+**The unsolved part:** agents rarely choose to search. `hooks/recall-suggest.py` is an
+optional hook that reminds the agent to run `recall` when you ask about past work. In
+about 12 weeks of real use it fired 23 times, and 2 of those were followed by a search
+within 15 minutes. Treat it as experimental. Details and results:
+[docs/RECALL-SUGGEST.md](docs/RECALL-SUGGEST.md). Ideas are welcome in the issues.
+
 ## The full toolkit
 
 | Piece | Layer | What it does |
 |-------|-------|--------------|
-| `hooks/session-start.py` | both | Injects a lean bootstrap (durable index is already loaded; this adds working state) at session start. |
+| `hooks/session-start.py` | both | Injects a lean bootstrap (durable index is already loaded; this adds working state and same-day session digests) at session start. |
+| `scripts/recall.py` | both | Searches the vault and memory dir. Keyword search out of the box, plus optional local embeddings. |
+| `hooks/recall-suggest.py` | both | Optional, experimental: reminds the agent to run `recall` when a prompt asks about past work. Never blocks. |
+| `hooks/pre-compact.py` | working | Optional: saves a checkpoint before Claude Code compacts a long session. |
 | `skills/handoff/` | working | `/handoff` writes a detailed session handoff. |
 | `skills/reflect/` | both | `/reflect` reviews recent work and *proposes* improvements to memory + workflow (never self-applies). |
 | `scripts/archive_finished_queue.py` | working | Conservatively archives finished queue items. |
-| `scripts/memory_lint.py` | durable | Checks the `memory/` dir for orphans, dangling links, and bad frontmatter. |
+| `scripts/memory_lint.py` | both | Checks the `memory/` dir for orphans, dangling links, and bad frontmatter. `--vault` also flags stale or oversized vault files. |
+| `scripts/compactor.py` | both | Optional daily upkeep: lint, archiving, same-day handoff rollups. Can also have a small Claude model *propose* memory cleanups. Use `--no-llm` to skip that part. |
+| `scripts/gen_capabilities.py` | both | Lists your installed skills, agents, and hooks so sessions know what they have. |
+| `evals/` | both | Measures whether recall works, including `run_retrieval.py` for search quality on your own questions. |
 | `scripts/doctor.py` | both | Verifies the whole setup is wired correctly. |
 | `hooks/guard.py` | both | Optional **rules-as-hooks** guard — makes a load-bearing rule deterministic instead of hoping the agent remembers it. |
 
@@ -102,11 +153,18 @@ owns the spine files and the tooling above.
 engram/
 ├── hooks/
 │   ├── session-start.py               # SessionStart hook — lean bootstrap injector
+│   ├── recall-suggest.py              # optional reminder to search past work
+│   ├── pre-compact.py                 # optional checkpoint before compaction
 │   └── guard.py                       # optional rules-as-hooks PreToolUse guard
 ├── skills/
 │   ├── handoff/SKILL.md               # /handoff — writes detailed session handoffs
 │   └── reflect/SKILL.md               # /reflect — proposes improvements (never self-applies)
 ├── scripts/
+│   ├── recall.py                      # search the vault + memory
+│   ├── recall_vec.py                  # optional local embeddings for recall
+│   ├── install_recall_vectors.sh      # installs that optional model
+│   ├── compactor.py                   # optional daily upkeep
+│   ├── gen_capabilities.py            # inventory of skills, agents, hooks
 │   ├── archive_finished_queue.py      # keeps the work queue lean (run weekly)
 │   ├── memory_lint.py                 # checks durable-memory integrity
 │   └── doctor.py                      # checks your whole setup is wired correctly
@@ -116,7 +174,8 @@ engram/
 ├── vault-template/                    # Layer 2 — working-memory skeleton vault
 │   ├── LIVE-STATE.md  build-queue.md  00-Index.md  CLAUDE.md
 │   └── handoffs/2025-01-15-example-handoff.md
-├── tests/                             # stdlib unittest — 29 tests across every tool
+├── evals/                             # recall and search-quality measurements
+├── tests/                             # stdlib unittest suite, runs in CI
 ├── install.sh                         # one-command setup
 ├── settings.example.json              # env vars + hook registration
 └── docs/
@@ -124,6 +183,8 @@ engram/
     ├── memory-format.md               # the durable-note spec
     ├── principles.md                  # the six operating principles
     ├── design.md                      # the principles + the mistakes behind them
+    ├── RECALL-VECTORS.md              # how search works, with the measurements
+    ├── RECALL-SUGGEST.md              # the search reminder hook, with real results
     └── architecture.svg               # the diagram above
 ```
 
@@ -149,7 +210,8 @@ export ENGRAM_MEMORY="$HOME/memory"
 mkdir -p ~/.claude/skills && cp -R ~/engram/skills/handoff ~/engram/skills/reflect ~/.claude/skills/
 
 # 4. Register the SessionStart hook (and optionally the guard): merge the "hooks"
-#    block from settings.example.json into ~/.claude/settings.json.
+#    block from settings.example.json into ~/.claude/settings.json. The
+#    UserPromptSubmit entry (the search reminder) is optional; leave it out if you like.
 
 # 5. (optional) Run the queue archiver weekly. macOS launchd / cron, e.g.:
 #    0 7 * * 1  /usr/bin/python3 ~/engram/scripts/archive_finished_queue.py --apply
@@ -170,6 +232,7 @@ next time.
   `### ~~Build the thing~~ — **DONE 2025-01-20**`. The archiver moves it later.
 - **Ending a session:** type `/handoff`. It writes a detailed handoff and (if state
   changed) nudges you to update `LIVE-STATE.md`.
+- **Finding older work:** `python3 scripts/recall.py "your question"`, or tell the agent to.
 - **Keeping it lean:** run `archive_finished_queue.py` (dry-run by default; `--apply`
   to commit, always backs up first) — or schedule it weekly.
 
@@ -189,7 +252,7 @@ next time.
 | Approach | Trade-off Engram avoids |
 |----------|-------------------------|
 | **A giant `CLAUDE.md` / always-on context** | Grows unbounded, goes stale, and costs tokens every turn. Engram injects a *lean, current* summary at session start and keeps the source files pruned. |
-| **A vector DB / embeddings memory** | An extra service to run, embeddings to manage, and fuzzy recall. Engram is plain markdown you can read, grep, and edit — exact, inspectable, zero infra. |
+| **A vector database as the memory** | An extra service to run, and your memory lives in a store you can't just open and read. Engram keeps plain markdown as the source of truth. Embeddings are an optional local index on top, and deleting them loses nothing. |
 | **Just paste a summary each session** | Manual, easy to forget, inconsistent. Engram automates the read end entirely and makes the write end one command. |
 | **Let the agent re-read the repo each time** | Re-derives state it already figured out last session, and misses the *why* behind past decisions. Handoffs capture reasoning and dead-ends, not just code. |
 
@@ -211,6 +274,12 @@ That's the failure mode Engram is built to prevent. The hook injects a *summary 
 pointers* (a few KB, capped), not whole files, and the archiver keeps the work queue
 trimmed. The full files are always one `Read` away when the agent needs detail.
 
+**Does anything leave my machine?**
+Engram's hooks and `recall` work locally. Three optional pieces are different. Installing
+the embedding model downloads it once. `compactor.py` sends some of your notes to Claude
+through your own Claude Code login unless you pass `--no-llm`. `evals/run_evals.py` also
+runs Claude. See [SECURITY.md](SECURITY.md).
+
 **What if a vault file is missing or malformed?**
 The hook fails open — it emits nothing and exits clean, so your session always starts.
 Run `python3 scripts/doctor.py` to see what's wired and what's missing.
@@ -224,7 +293,8 @@ an open thread, or merely "superseded," stays put.
 
 - [Claude Code](https://docs.claude.com/en/docs/claude-code) (or another agent with
   SessionStart hooks + skills).
-- Python 3 (standard library only — no pip installs).
+- Python 3.9+ (the core is standard library only, no pip installs).
+- Optional: [`uv`](https://docs.astral.sh/uv/), only to install the local embedding model.
 - [Obsidian](https://obsidian.md) is optional — the vault is plain markdown and works
   with any editor; Obsidian just makes it nice to browse and link.
 
@@ -234,6 +304,10 @@ Inspired by [@kepano](https://github.com/kepano)'s
 [obsidian-skills](https://github.com/kepano/obsidian-skills) (great companion install
 for authoring Bases/Canvas/Markdown natively). Engram is the memory-loop layer:
 hooks + a handoff skill + a self-maintaining queue.
+
+The v2 search work borrowed several ideas from
+[NornicDB](https://github.com/orneryd/NornicDB), including fusing keyword and meaning
+results and filtering before the top results are cut.
 
 ## Star history
 

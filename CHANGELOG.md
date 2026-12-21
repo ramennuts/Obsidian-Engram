@@ -6,6 +6,12 @@ All notable changes to Engram are documented here. Format follows
 
 ## [Unreleased]
 
+### Documentation
+- README, SECURITY and the hook docs now describe v2: `recall`, optional local
+  embeddings, same-day session digests, the compactor, and which optional pieces use
+  the network. The old "no embeddings / no network calls" wording was from v2.0.
+- `docs/RECALL-SUGGEST.md` reports the hook's first 12 weeks: 23 reminders, 2 honoured.
+
 ### Added
 - **`hooks/recall-suggest.py`** — a UserPromptSubmit hook that suggests `recall`
   when a prompt asks about past work (five retrospective families, clause-anchored
